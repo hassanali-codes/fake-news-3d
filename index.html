@@ -5,7 +5,7 @@
 :root{--ink:#111c36;--panel:#192747;--paper:#ece8da;--mute:#a9b3cc;--real:#38c793;--fake:#ff6255;--line:#2e3f68}
 *{box-sizing:border-box}body{margin:0;background:var(--ink);color:var(--paper);font:16px/1.5 "IBM Plex Sans",sans-serif}
 header,section{max-width:1100px;margin:auto;padding:20px}h1,h2{font-family:Newsreader,serif;margin:0 0 8px;line-height:1.15}h1{font-size:2.6rem}
-#stage{height:470px;position:relative;border-block:1px solid var(--line)}canvas{display:block}
+#stage{height:min(640px,75vh);min-height:460px;position:relative;border-block:1px solid var(--line)}canvas{display:block}
 .tag{text-align:center;font-size:13px;pointer-events:none;white-space:nowrap}.tag b{display:block;font:700 18px Newsreader,serif}
 #tip{position:absolute;display:none;background:var(--paper);color:var(--ink);padding:8px 12px;font-size:13px;border-radius:4px;pointer-events:none;max-width:240px}
 textarea,input{width:100%;background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:4px;padding:12px;font:inherit}
@@ -16,7 +16,7 @@ details{margin-top:12px;color:var(--mute)}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head><body>
-<header><h1>Three judges, one story</h1><div>Paste a news article. Three models score how likely it is to be fake. Drag to rotate, scroll to zoom, hover a column for details.</div></header>
+<header><h1>Three judges, one story</h1><div>Paste a news article. Three models score how likely it is to be fake. Drag to rotate, scroll to zoom, hover a robot for details, click one to zoom in.</div></header>
 <div id="stage"><div id="tip"></div></div>
 <section>
 <div id="status" role="status">Waiting for an article.</div>
@@ -33,57 +33,136 @@ details{margin-top:12px;color:var(--mute)}
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {CSS2DRenderer,CSS2DObject} from "three/addons/renderers/CSS2DRenderer.js";
+import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
+import {EffectComposer} from "three/addons/postprocessing/EffectComposer.js";
+import {RenderPass} from "three/addons/postprocessing/RenderPass.js";
+import {UnrealBloomPass} from "three/addons/postprocessing/UnrealBloomPass.js";
+import {OutputPass} from "three/addons/postprocessing/OutputPass.js";
 const $=id=>document.getElementById(id), stage=$("stage");
 const info={a:{name:"BERT + BiLSTM",paper:"Al-Quayed et al.",claim:"98.1% (WELFake)",key:"A_bert_bilstm"},
  b:{name:"FastText + CNN-LSTM",paper:"Hashmi et al.",claim:"99% (WELFake)",key:"B_fasttext_cnn_lstm"},
  c:{name:"Enhanced BERT",paper:"Oad et al.",claim:"98% (PolitiTweet, different data)",key:"C_enhanced_bert"}};
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(45,1,.1,100); cam.position.set(0,5,11);
-const gl=new THREE.WebGLRenderer({antialias:true,alpha:true}); gl.setPixelRatio(Math.min(devicePixelRatio,2)); stage.append(gl.domElement);
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x0a1026); scene.fog=new THREE.Fog(0x0a1026,16,34);
+const cam=new THREE.PerspectiveCamera(45,1,.1,100); cam.position.set(0,9,19);
+const gl=new THREE.WebGLRenderer({antialias:true}); gl.setPixelRatio(Math.min(devicePixelRatio,2)); stage.append(gl.domElement);
+const composer=new EffectComposer(gl); composer.addPass(new RenderPass(scene,cam));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(512,512),.7,.5,.8)); composer.addPass(new OutputPass());
 const labels=new CSS2DRenderer(); labels.domElement.style.cssText="position:absolute;inset:0;pointer-events:none"; stage.append(labels.domElement);
-const orbit=new OrbitControls(cam,gl.domElement); orbit.target.set(0,1.8,0); orbit.enableDamping=true; orbit.minDistance=6; orbit.maxDistance=20; orbit.maxPolarAngle=1.55;
-scene.add(new THREE.HemisphereLight(0xffffff,0x223366,1.6)); const sun=new THREE.DirectionalLight(0xffffff,1.5); sun.position.set(4,8,5); scene.add(sun);
-scene.add(new THREE.GridHelper(16,16,0x2e3f68,0x22325a));
-const mat=c=>new THREE.MeshStandardMaterial({color:c,roughness:.45});
-const sheet=new THREE.Mesh(new THREE.BoxGeometry(1.5,1.9,.05),mat(0xece8da)); sheet.position.set(0,1.6,3); scene.add(sheet);
-for(let i=0;i<7;i++){const l=new THREE.Mesh(new THREE.BoxGeometry(i?1.15:.8,i?.05:.16,.02),mat(0x33415f)); l.position.set(0,.65-i*.22,.04); sheet.add(l);}
+const orbit=new OrbitControls(cam,gl.domElement); orbit.enableDamping=true; orbit.minDistance=4; orbit.maxDistance=22; orbit.maxPolarAngle=1.55; orbit.target.set(0,2,0);
+scene.add(new THREE.HemisphereLight(0xbfd0ff,0x101830,1.4)); const sun=new THREE.DirectionalLight(0xffffff,1.8); sun.position.set(4,9,6); scene.add(sun);
+scene.add(new THREE.GridHelper(40,40,0x2b4a8f,0x16244a));
 
+const mat=(c,o={})=>new THREE.MeshStandardMaterial({color:c,metalness:.55,roughness:.35,...o});
+const glow=c=>new THREE.MeshStandardMaterial({color:0x000000,emissive:c,emissiveIntensity:1.8});
+const add=(parent,geo,m,x=0,y=0,z=0)=>{const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); parent.add(o); return o;};
+const box=(w,h,d)=>new RoundedBoxGeometry(w,h,d,4,Math.min(w,h,d)*.28);
+const ball=r=>new THREE.SphereGeometry(r,24,16), tube=(r,h)=>new THREE.CylinderGeometry(r,r,h,20);
+
+const stars=new Float32Array(900).map((_,i)=>i%3===1?Math.random()*12:(Math.random()-.5)*34);
+const dust=new THREE.Points(new THREE.BufferGeometry().setAttribute("position",new THREE.BufferAttribute(stars,3)),new THREE.PointsMaterial({color:0x6f8fe0,size:.05})); scene.add(dust);
+
+const sheet=new THREE.Group(); sheet.position.set(0,1.3,3.2); scene.add(sheet);
+add(sheet,box(1.3,1.6,.06),mat(0xece8da,{metalness:0}));
+for(let i=0;i<6;i++) add(sheet,new THREE.BoxGeometry(i?1:.7,i?.05:.14,.02),mat(0x33415f),0,.52-i*.22,.05);
+
+function robot(color,w){
+ const g=new THREE.Group(), body=mat(color), dark=mat(0x222c4d), eye=glow(0x5fb4ff);
+ add(g,tube(1.15,.35),dark,0,.18);
+ for(const s of [-1,1]){add(g,tube(.17,.75),dark,s*.33,.72); add(g,box(.45,.22,.65),body,s*.33,.45,.08);}
+ add(g,box(w,1.25,.8),body,0,1.72); add(g,box(w*.65,.6,.1),dark,0,1.75,.42);
+ const core=add(g,ball(.16),eye,0,1.75,.46);
+ const head=new THREE.Group(); head.position.y=2.9; g.add(head);
+ add(head,box(1.15,.85,.85),body); add(head,box(.92,.5,.1),mat(0x050914),0,.02,.43);
+ const eyes=[-1,1].map(s=>add(head,ball(.11),eye,s*.22,.04,.48));
+ for(const s of [-1,1]) add(head,tube(.14,.12),dark,s*.62,0).rotation.z=Math.PI/2;
+ add(head,tube(.03,.4),dark,0,.62); add(head,ball(.09),eye,0,.85);
+ add(g,tube(.16,.2),dark,0,2.4);
+ const arms=[-1,1].map(s=>{const a=new THREE.Group(); a.position.set(s*(w/2+.2),2.15,0); g.add(a);
+  add(a,ball(.22),dark); add(a,tube(.13,.8),body,0,-.45); add(a,ball(.19),dark,0,-.95); return a;});
+ return {g,head,eyes,arms,eye,core};
+}
+
+const looks={a:[0x7c6cf0,1.25],b:[0xf0b13c,.95],c:[0x2fb8c9,1.5]};
 const towers=Object.entries(info).map(([k,m],i)=>{
- const x=(i-1)*3.4, z=i===1?-1.2:0;
- const frame=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.3,4,1.3)),new THREE.LineBasicMaterial({color:0x4a5f94})); frame.position.set(x,2,z);
- const fill=new THREE.Mesh(new THREE.BoxGeometry(1.2,4,1.2),mat(0x6c7ba8)); fill.position.set(x,0,z); fill.userData.k=k;
- const el=document.createElement("div"); el.className="tag"; const tag=new CSS2DObject(el); tag.position.set(x,4.6,z);
- const curve=new THREE.QuadraticBezierCurve3(sheet.position,new THREE.Vector3(x/2,3.2,2),new THREE.Vector3(x,.3,z));
- const beam=new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(30)),new THREE.LineBasicMaterial({color:0x4a5f94}));
- const dot=new THREE.Mesh(new THREE.SphereGeometry(.1),mat(0xece8da)); dot.visible=false;
- scene.add(frame,fill,tag,beam,dot);
- return {k,m,fill,el,curve,dot,h:.05,target:.05,p:null};
+ const x=(i-1)*3.8, z=i===1?-1.4:0, bot=robot(...looks[k]); bot.g.position.set(x,0,z); scene.add(bot.g);
+ bot.g.traverse(o=>o.userData.k=k);
+ const el=document.createElement("div"); el.className="tag"; const tag=new CSS2DObject(el); tag.position.set(x,4.45,z); scene.add(tag);
+ const ring=add(scene,new THREE.TorusGeometry(1.4,.07,8,80,.01),glow(0x5fb4ff),x,.4,z); ring.rotation.x=-Math.PI/2;
+ const scan=add(bot.g,new THREE.TorusGeometry(1.05,.025,8,60),glow(0x5fb4ff)); scan.rotation.x=Math.PI/2; scan.visible=false;
+ const stamp=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthTest:false})); stamp.position.set(x,2,z+1.3); stamp.visible=false; scene.add(stamp);
+ const curve=new THREE.QuadraticBezierCurve3(sheet.position,new THREE.Vector3(x/2,3.6,2),new THREE.Vector3(x,1.75,z+.5));
+ scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(40)),new THREE.LineBasicMaterial({color:0x2b4a8f})));
+ const dot=add(scene,ball(.09),glow(0x9fd0ff)); dot.visible=false;
+ return {k,m,...bot,x,z,el,ring,scan,stamp,curve,dot,p:null,shown:0,at:0};
 });
 const tag=(t,v)=>t.el.innerHTML=`<b>${t.m.name}</b>${v}`;
-towers.forEach(t=>tag(t,"no score yet"));
+towers.forEach(t=>tag(t,"ready"));
 
-let busy=false, measured={};
-function draw(time){
- towers.forEach((t,i)=>{
-  const goal=busy&&!reduce?.3+.18*Math.sin(time/220+i*2):t.target;
-  t.h+=(goal-t.h)*.08; t.fill.scale.y=Math.max(t.h,.01); t.fill.position.y=2*t.fill.scale.y;
-  t.dot.visible=busy; if(busy) t.dot.position.copy(t.curve.getPoint((time/900+i/3)%1));
- });
- if(!reduce) sheet.rotation.y=Math.sin(time/1400)*.25;
- orbit.update(); gl.render(scene,cam); labels.render(scene,cam);
+function stampTexture(word,color){
+ const c=document.createElement("canvas"); c.width=512; c.height=220; const d=c.getContext("2d");
+ d.strokeStyle=d.fillStyle=color; d.lineWidth=16; d.strokeRect(20,20,472,180);
+ d.font="700 130px serif"; d.textAlign="center"; d.textBaseline="middle"; d.fillText(word,256,118);
+ const tx=new THREE.CanvasTexture(c); tx.colorSpace=THREE.SRGBColorSpace; return tx;
 }
-new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight; gl.setSize(w,h); labels.setSize(w,h); cam.aspect=w/h; cam.fov=w<700?70:45; cam.updateProjectionMatrix();}).observe(stage);
+function paint(t,color){t.eye.emissive.set(color); t.ring.material.emissive.set(color);}
+function verdict(t){
+ const fake=t.p>=.5, color=fake?"#ff4438":"#2fe09a";
+ paint(t,color); t.at=performance.now();
+ t.stamp.material.map=stampTexture(fake?"FAKE":"REAL",color); t.stamp.material.needsUpdate=true; t.stamp.visible=true;
+}
+
+let busy=false, measured={}, focus=null;
+const look=new THREE.Vector2();
+function draw(time){
+ const move=reduce?0:1;
+ towers.forEach((t,i)=>{
+  const done=t.p!==null, fake=done&&t.p>=.5, age=(performance.now()-t.at)/1000, s=time/1000+i*2;
+  t.g.position.y=move*Math.sin(s*2)*.04;
+  t.head.rotation.y=busy?move*Math.sin(s*3)*.25:fake&&age<2.5?move*Math.sin(age*10)*.45:look.x*.35;
+  t.head.rotation.x=busy?.3:done&&!fake&&age<2.5?move*Math.abs(Math.sin(age*6))*.3:-look.y*.15;
+  const blink=move&&(time+i*900)%3500<120?.1:1; t.eyes.forEach(e=>e.scale.y=blink);
+  t.arms.forEach((a,j)=>{const side=j?1:-1;
+   const lift=done&&!fake&&j?2.6:fake?.9:.15;
+   a.rotation.z+=(side*lift-a.rotation.z)*.08; a.rotation.x=busy?-1+move*Math.sin(s*8+j*3)*.25:0;});
+  t.core.scale.setScalar(1+move*Math.sin(s*(busy?12:3))*.2);
+  t.scan.visible=t.dot.visible=busy; t.scan.position.y=1.9+move*Math.sin(s*4)*1.3;
+  if(busy) t.dot.position.copy(t.curve.getPoint((time/800+i/3)%1));
+  const goal=done?t.p:0;
+  if(Math.abs(goal-t.shown)>.002){t.shown+=(goal-t.shown)*.05;
+   t.ring.geometry.dispose(); t.ring.geometry=new THREE.TorusGeometry(1.4,.07,8,80,Math.max(t.shown,.002)*Math.PI*2);}
+  if(t.stamp.visible){const k=Math.min(age*3,1), size=3-2*k; t.stamp.scale.set(1.5*size,.65*size,1); t.stamp.material.opacity=k;}
+ });
+ sheet.rotation.y=move*Math.sin(time/1400)*.3; dust.rotation.y=move*time/40000;
+ if(focus){cam.position.lerp(focus.pos,.06); orbit.target.lerp(focus.target,.06); if(cam.position.distanceTo(focus.pos)<.05) focus=null;}
+ orbit.update(); composer.render(); labels.render(scene,cam);
+}
+let narrow=false;
+const home=()=>({pos:new THREE.Vector3(0,4.6,narrow?15:11.5),target:new THREE.Vector3(0,2,0)});
+new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight; narrow=w<700; gl.setSize(w,h); composer.setSize(w,h); labels.setSize(w,h); cam.aspect=w/h; cam.fov=narrow?70:45; cam.updateProjectionMatrix(); focus=home();}).observe(stage);
+orbit.addEventListener("start",()=>focus=null);
 gl.setAnimationLoop(draw);
 
 const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(), tip=$("tip");
-gl.domElement.addEventListener("pointermove",e=>{
+function pick(e){
  const r=gl.domElement.getBoundingClientRect(); mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
- ray.setFromCamera(mouse,cam); const hit=ray.intersectObjects(towers.map(t=>t.fill))[0];
- tip.style.display=hit?"block":"none"; if(!hit)return;
- const t=towers.find(t=>t.k===hit.object.userData.k), d=measured[t.m.key];
+ ray.setFromCamera(mouse,cam); const hit=ray.intersectObjects(towers.map(t=>t.g))[0];
+ return {r,t:hit&&towers.find(t=>t.k===hit.object.userData.k)};
+}
+gl.domElement.addEventListener("pointermove",e=>{
+ const {r,t}=pick(e); look.copy(mouse);
+ tip.style.display=t?"block":"none"; gl.domElement.style.cursor=t?"pointer":"grab"; if(!t)return;
+ const d=measured[t.m.key];
  tip.style.left=Math.min(e.clientX-r.left+12,r.width-250)+"px"; tip.style.top=e.clientY-r.top+12+"px";
- tip.textContent=`${t.m.paper}. `+(d?`Test accuracy ${(d.accuracy*100).toFixed(1)}%, size ${d.size_mb.toFixed(0)} MB. `:"")+(t.p===null?"":`Fake score ${(t.p*100).toFixed(1)}%.`);
+ tip.textContent=`${t.m.paper}. `+(d?`Test accuracy ${(d.accuracy*100).toFixed(1)}%, size ${d.size_mb.toFixed(0)} MB. `:"")+"Click to zoom in.";
+});
+let down=[0,0];
+gl.domElement.addEventListener("pointerdown",e=>down=[e.clientX,e.clientY]);
+gl.domElement.addEventListener("pointerup",e=>{
+ if(Math.hypot(e.clientX-down[0],e.clientY-down[1])>5)return;
+ const {t}=pick(e);
+ focus=t?{pos:new THREE.Vector3(t.x*.8,3.4,t.z+6.5),target:new THREE.Vector3(t.x,2.3,t.z)}:home();
 });
 
 async function callApi(text){
@@ -100,12 +179,12 @@ $("go").onclick=async()=>{
  const text=$("text").value.trim(), status=$("status");
  if(text.length<30){status.textContent="Add at least 30 characters of article text.";return;}
  busy=true; $("go").disabled=true; status.textContent="The judges are reading. A sleeping server can take a minute.";
- towers.forEach(t=>{t.p=null;t.target=.05;t.fill.material.color.set(0x6c7ba8);tag(t,"reading…")});
+ towers.forEach(t=>{t.p=null;t.stamp.visible=false;paint(t,0x5fb4ff);tag(t,"reading…")});
  try{
   const out=await callApi(text); let fake=0;
-  towers.forEach(t=>{const r=out.models[t.k]; t.p=r.fake_probability; const isFake=t.p>=.5; fake+=isFake;
-   t.target=Math.max(t.p,.03); t.fill.material.color.set(isFake?0xff6255:0x38c793);
-   tag(t,`${isFake?"Fake":"Real"}, fake score ${(t.p*100).toFixed(1)}%<br>${r.ms.toFixed(0)} ms`)});
+  focus=home();
+  towers.forEach((t,i)=>{const r=out.models[t.k]; if(r.fake_probability>=.5)fake++;
+   setTimeout(()=>{t.p=r.fake_probability; verdict(t); tag(t,`Fake score ${(t.p*100).toFixed(1)}%<br>${r.ms.toFixed(0)} ms on ${out.device==="cuda"?"GPU":"CPU"}`)},i*600)});
   status.textContent=`${Math.max(fake,3-fake)} of 3 models say ${fake>=2?"fake":"real"}.`+(out.words<50?" Short text, so trust this less.":"");
  }catch(err){towers.forEach(t=>tag(t,"no score"));status.textContent=`Could not check the article: ${err.message}. Confirm the API is running, then try again.`;}
  busy=false; $("go").disabled=false;
