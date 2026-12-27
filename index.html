@@ -1,0 +1,119 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three judges: fake news detector</title>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#111c36;--panel:#192747;--paper:#ece8da;--mute:#a9b3cc;--real:#38c793;--fake:#ff6255;--line:#2e3f68}
+*{box-sizing:border-box}body{margin:0;background:var(--ink);color:var(--paper);font:16px/1.5 "IBM Plex Sans",sans-serif}
+header,section{max-width:1100px;margin:auto;padding:20px}h1,h2{font-family:Newsreader,serif;margin:0 0 8px;line-height:1.15}h1{font-size:2.6rem}
+#stage{height:470px;position:relative;border-block:1px solid var(--line)}canvas{display:block}
+.tag{text-align:center;font-size:13px;pointer-events:none;white-space:nowrap}.tag b{display:block;font:700 18px Newsreader,serif}
+#tip{position:absolute;display:none;background:var(--paper);color:var(--ink);padding:8px 12px;font-size:13px;border-radius:4px;pointer-events:none;max-width:240px}
+textarea,input{width:100%;background:var(--panel);color:var(--paper);border:1px solid var(--line);border-radius:4px;padding:12px;font:inherit}
+button{margin-top:10px;background:var(--paper);color:var(--ink);border:0;border-radius:4px;padding:12px 22px;font:600 16px "IBM Plex Sans";cursor:pointer}button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--real)}#status{min-height:1.5em;font:500 1.35rem Newsreader,serif}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:560px}th,td{padding:9px;border-bottom:1px solid var(--line);text-align:left}
+details{margin-top:12px;color:var(--mute)}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head><body>
+<header><h1>Three judges, one story</h1><div>Paste a news article. Three models score how likely it is to be fake. Drag to rotate, scroll to zoom, hover a column for details.</div></header>
+<div id="stage"><div id="tip"></div></div>
+<section>
+<div id="status" role="status">Waiting for an article.</div>
+<label for="text">News article (full text in English works best)</label>
+<textarea id="text" rows="7"></textarea>
+<button id="go">Check article</button>
+<details><summary>API address</summary><input id="api" value="https://hassanali-codes-fake-news-api.hf.space" aria-label="API address"></details>
+</section>
+<section><h2>What we measured</h2><div class="scroll"><table id="table"><tr><td>Loading results from Hugging Face…</td></tr></table></div></section>
+<section><h2>How the approaches differ</h2>
+<p><b>A and C</b> use BERT, which reads each word in the context of the whole passage. A adds a BiLSTM on top of BERT; C adds small dense layers. <b>B</b> uses FastText word vectors with a CNN and an LSTM: far smaller and faster, but less accurate in our test.</p>
+<p>These models learned writing patterns from the WELFake dataset. They do not check facts, so treat a score as a signal, not proof.</p></section>
+<script type="module">
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {CSS2DRenderer,CSS2DObject} from "three/addons/renderers/CSS2DRenderer.js";
+const $=id=>document.getElementById(id), stage=$("stage");
+const info={a:{name:"BERT + BiLSTM",paper:"Al-Quayed et al.",claim:"98.1% (WELFake)",key:"A_bert_bilstm"},
+ b:{name:"FastText + CNN-LSTM",paper:"Hashmi et al.",claim:"99% (WELFake)",key:"B_fasttext_cnn_lstm"},
+ c:{name:"Enhanced BERT",paper:"Oad et al.",claim:"98% (PolitiTweet, different data)",key:"C_enhanced_bert"}};
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(45,1,.1,100); cam.position.set(0,5,11);
+const gl=new THREE.WebGLRenderer({antialias:true,alpha:true}); gl.setPixelRatio(Math.min(devicePixelRatio,2)); stage.append(gl.domElement);
+const labels=new CSS2DRenderer(); labels.domElement.style.cssText="position:absolute;inset:0;pointer-events:none"; stage.append(labels.domElement);
+const orbit=new OrbitControls(cam,gl.domElement); orbit.target.set(0,1.8,0); orbit.enableDamping=true; orbit.minDistance=6; orbit.maxDistance=20; orbit.maxPolarAngle=1.55;
+scene.add(new THREE.HemisphereLight(0xffffff,0x223366,1.6)); const sun=new THREE.DirectionalLight(0xffffff,1.5); sun.position.set(4,8,5); scene.add(sun);
+scene.add(new THREE.GridHelper(16,16,0x2e3f68,0x22325a));
+const mat=c=>new THREE.MeshStandardMaterial({color:c,roughness:.45});
+const sheet=new THREE.Mesh(new THREE.BoxGeometry(1.5,1.9,.05),mat(0xece8da)); sheet.position.set(0,1.6,3); scene.add(sheet);
+for(let i=0;i<7;i++){const l=new THREE.Mesh(new THREE.BoxGeometry(i?1.15:.8,i?.05:.16,.02),mat(0x33415f)); l.position.set(0,.65-i*.22,.04); sheet.add(l);}
+
+const towers=Object.entries(info).map(([k,m],i)=>{
+ const x=(i-1)*3.4, z=i===1?-1.2:0;
+ const frame=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.3,4,1.3)),new THREE.LineBasicMaterial({color:0x4a5f94})); frame.position.set(x,2,z);
+ const fill=new THREE.Mesh(new THREE.BoxGeometry(1.2,4,1.2),mat(0x6c7ba8)); fill.position.set(x,0,z); fill.userData.k=k;
+ const el=document.createElement("div"); el.className="tag"; const tag=new CSS2DObject(el); tag.position.set(x,4.6,z);
+ const curve=new THREE.QuadraticBezierCurve3(sheet.position,new THREE.Vector3(x/2,3.2,2),new THREE.Vector3(x,.3,z));
+ const beam=new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(30)),new THREE.LineBasicMaterial({color:0x4a5f94}));
+ const dot=new THREE.Mesh(new THREE.SphereGeometry(.1),mat(0xece8da)); dot.visible=false;
+ scene.add(frame,fill,tag,beam,dot);
+ return {k,m,fill,el,curve,dot,h:.05,target:.05,p:null};
+});
+const tag=(t,v)=>t.el.innerHTML=`<b>${t.m.name}</b>${v}`;
+towers.forEach(t=>tag(t,"no score yet"));
+
+let busy=false, measured={};
+function draw(time){
+ towers.forEach((t,i)=>{
+  const goal=busy&&!reduce?.3+.18*Math.sin(time/220+i*2):t.target;
+  t.h+=(goal-t.h)*.08; t.fill.scale.y=Math.max(t.h,.01); t.fill.position.y=2*t.fill.scale.y;
+  t.dot.visible=busy; if(busy) t.dot.position.copy(t.curve.getPoint((time/900+i/3)%1));
+ });
+ if(!reduce) sheet.rotation.y=Math.sin(time/1400)*.25;
+ orbit.update(); gl.render(scene,cam); labels.render(scene,cam);
+}
+new ResizeObserver(()=>{const w=stage.clientWidth,h=stage.clientHeight; gl.setSize(w,h); labels.setSize(w,h); cam.aspect=w/h; cam.fov=w<700?70:45; cam.updateProjectionMatrix();}).observe(stage);
+gl.setAnimationLoop(draw);
+
+const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(), tip=$("tip");
+gl.domElement.addEventListener("pointermove",e=>{
+ const r=gl.domElement.getBoundingClientRect(); mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);
+ ray.setFromCamera(mouse,cam); const hit=ray.intersectObjects(towers.map(t=>t.fill))[0];
+ tip.style.display=hit?"block":"none"; if(!hit)return;
+ const t=towers.find(t=>t.k===hit.object.userData.k), d=measured[t.m.key];
+ tip.style.left=Math.min(e.clientX-r.left+12,r.width-250)+"px"; tip.style.top=e.clientY-r.top+12+"px";
+ tip.textContent=`${t.m.paper}. `+(d?`Test accuracy ${(d.accuracy*100).toFixed(1)}%, size ${d.size_mb.toFixed(0)} MB. `:"")+(t.p===null?"":`Fake score ${(t.p*100).toFixed(1)}%.`);
+});
+
+async function callApi(text){
+ const base=$("api").value.trim().replace(/\/$/,"")+"/gradio_api/call/predict";
+ const start=await fetch(base,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({data:[text]})});
+ if(!start.ok) throw new Error(`API returned ${start.status}`);
+ const {event_id}=await start.json();
+ const stream=await (await fetch(`${base}/${event_id}`)).text();
+ const done=stream.match(/event: complete\s*\ndata: (.*)/);
+ if(!done) throw new Error(stream.match(/event: error\s*\ndata: (.*)/)?.[1]||"No result came back");
+ return JSON.parse(done[1])[0];
+}
+$("go").onclick=async()=>{
+ const text=$("text").value.trim(), status=$("status");
+ if(text.length<30){status.textContent="Add at least 30 characters of article text.";return;}
+ busy=true; $("go").disabled=true; status.textContent="The judges are reading. A sleeping server can take a minute.";
+ towers.forEach(t=>{t.p=null;t.target=.05;t.fill.material.color.set(0x6c7ba8);tag(t,"reading…")});
+ try{
+  const out=await callApi(text); let fake=0;
+  towers.forEach(t=>{const r=out.models[t.k]; t.p=r.fake_probability; const isFake=t.p>=.5; fake+=isFake;
+   t.target=Math.max(t.p,.03); t.fill.material.color.set(isFake?0xff6255:0x38c793);
+   tag(t,`${isFake?"Fake":"Real"}, fake score ${(t.p*100).toFixed(1)}%<br>${r.ms.toFixed(0)} ms`)});
+  status.textContent=`${Math.max(fake,3-fake)} of 3 models say ${fake>=2?"fake":"real"}.`+(out.words<50?" Short text, so trust this less.":"");
+ }catch(err){towers.forEach(t=>tag(t,"no score"));status.textContent=`Could not check the article: ${err.message}. Confirm the API is running, then try again.`;}
+ busy=false; $("go").disabled=false;
+};
+
+fetch("https://huggingface.co/Hassanali-codes/fake-news-3models/resolve/main/results.json")
+.then(r=>{if(!r.ok)throw 0;return r.json()}).then(data=>{measured=data;
+ const cols=Object.values(info), row=(n,f)=>`<tr><th>${n}</th>${cols.map(m=>`<td>${f(data[m.key],m)}</td>`).join("")}</tr>`, pct=v=>(v*100).toFixed(2)+"%";
+ $("table").innerHTML=row("Model",(d,m)=>`<b>${m.name}</b><br>${m.paper}`)+row("Accuracy reported in paper",(d,m)=>m.claim)+row("Our accuracy",d=>pct(d.accuracy))+row("Precision",d=>pct(d.precision))+row("Recall",d=>pct(d.recall))+row("F1 score",d=>pct(d.f1))+row("CPU time per article",d=>d.cpu_ms_per_article.toFixed(1)+" ms")+row("Parameters",d=>(d.parameters/1e6).toFixed(1)+" M")+row("File size",d=>d.size_mb.toFixed(0)+" MB");
+}).catch(()=>$("table").innerHTML="<tr><td>Could not load results.json. Check that the model repo is public, then reload.</td></tr>");
+</script></body></html>
